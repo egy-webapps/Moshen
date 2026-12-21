@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>معرض الأعمال</title>
+<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#eef0f4;--ink:#141519;--mut:#6c6f78;--blue:#2b55ff;--card:#fff}
+*{box-sizing:border-box;margin:0;padding:0;font-family:Alexandria,sans-serif}
+body{background:var(--bg);color:var(--ink);max-width:720px;margin:auto;padding:24px 16px 60px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:44px;font-weight:800}p{color:var(--mut)}
+.btn{background:var(--blue);color:#fff;border:0;border-radius:99px;padding:12px 22px;font-size:15px;text-decoration:none;cursor:pointer}
+.red{background:#d33;padding:6px 12px;font-size:12px}
+nav{display:flex;gap:22px;overflow-x:auto;margin:28px 0 20px;border-bottom:1px solid #d8dae0}
+nav button{background:0;border:0;border-bottom:3px solid transparent;padding:10px 2px;color:var(--mut);white-space:nowrap;font-size:16px}
+nav button.on{color:var(--ink);border-color:var(--blue);font-weight:600}
+#grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.v{position:relative;aspect-ratio:9/16;border-radius:14px;overflow:hidden;background:#222;cursor:pointer}
+.v img{width:100%;height:100%;object-fit:cover}
+.v span{position:absolute;bottom:8px;left:8px;width:34px;height:34px;border-radius:50%;background:var(--blue);color:#fff;display:grid;place-items:center}
+.v .red{position:absolute;top:6px;right:6px}
+#player{position:fixed;inset:0;background:#000e;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;z-index:9}
+#player video,#player iframe{width:100%;max-width:420px;height:80vh;border:0}
+#admin{display:none;background:var(--card);border-radius:16px;padding:18px;margin-top:30px}
+#admin input,#admin select{width:100%;padding:12px;margin:6px 0;border:1px solid #ccd;border-radius:10px;font-size:15px}
+#admin h3{margin:16px 0 4px}label{font-size:13px;color:var(--mut)}
+footer{text-align:center;margin-top:40px}footer a{color:var(--mut);font-size:12px}
+</style>
+</head>
+<body>
+<header><div><h1 id="name"></h1><p id="job"></p></div><a id="wa" class="btn" target="_blank">واتساب</a></header>
+<nav id="tabs"></nav>
+<div id="grid"></div>
+<p id="msg">جاري التحميل…</p>
+
+<section id="admin">
+ <div id="login">
+  <h3>دخول الأدمن</h3>
+  <input id="tk" type="password" placeholder="الصق التوكن بتاع GitHub">
+  <button class="btn" onclick="login()">دخول</button>
+ </div>
+ <div id="panel" hidden>
+  <h3>إضافة فيديو</h3>
+  <select id="cat"></select>
+  <label>ارفع الفيديو من الموبايل (أقل من 25 ميجا)</label><input id="file" type="file" accept="video/*">
+  <label>أو الصق لينك يوتيوب</label><input id="link" placeholder="https://youtube.com/shorts/...">
+  <label>صورة الغلاف (اختياري)</label><input id="cover" type="file" accept="image/*">
+  <button class="btn" id="addBtn" onclick="add()">نشر الفيديو</button>
+  <h3>بيانات الصفحة</h3>
+  <input id="sName" placeholder="الاسم"><input id="sJob" placeholder="الوظيفة">
+  <input id="sWa" placeholder="رقم الواتساب مثال 2010xxxxxxxx">
+  <input id="sCats" placeholder="الأقسام وبينها فاصلة">
+  <button class="btn" onclick="saveSettings()">حفظ البيانات</button>
+  <button class="btn red" onclick="logout()">خروج</button>
+ </div>
+</section>
+<div id="player" onclick="closePlayer()"><button class="btn">إغلاق</button><div id="box" style="width:100%;display:flex;justify-content:center"></div></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let videos=[], isAdmin=false, current="", busy=false;
+let set={name:"الاسم هنا",job:"موشن جرافيك · فيديو إديتور",whatsapp:"",cats:"Talking Head,Motion Graphics,ديني"};
+const cats=()=>set.cats.split(/[,،]/).map(s=>s.trim()).filter(Boolean);
+const ytId=u=>(u.match(/(?:youtu\.be\/|shorts\/|v=|embed\/)([\w-]{11})/)||[])[1];
+
+const owner=location.hostname.split(".")[0];
+const repo=location.pathname.split("/").filter(p=>p&&!p.endsWith(".html"))[0]||location.hostname;
+const token=()=>{try{return localStorage.getItem("pf_tk")||""}catch(e){return ""}};
+async function gh(path,method="GET",body){
+  const r=await fetch("https://api.github.com/repos/"+owner+"/"+repo+path,{method,cache:"no-store",
+    headers:{Authorization:"Bearer "+token(),Accept:"application/vnd.github+json"},body:body&&JSON.stringify(body)});
+  if(r.status===404&&method==="GET")return null;
+  if(!r.ok)throw new Error((await r.json()).message);
+  return r.json();
+}
+async function b64(blob){
+  let buf;
+  try{buf=await blob.arrayBuffer()}
+  catch(e){throw new Error("الموبايل مش قادر يقرا الملف ("+e.name+"). نزّله على الموبايل واختاره من الملفات")}
+  const u=new Uint8Array(buf);let t="";
+  for(let i=0;i<u.length;i+=32768)t+=String.fromCharCode.apply(null,u.subarray(i,i+32768));
+  return btoa(t);
+}
+const unb64=t=>new TextDecoder().decode(Uint8Array.from(atob(t.replace(/\s/g,"")),c=>c.charCodeAt(0)));
+async function readData(){
+  const f=await gh("/contents/data.json");
+  return f?{sha:f.sha,...JSON.parse(unb64(f.content))}:{set,videos:[]};
+}
+async function saveData(change){
+  const d=await readData(), sha=d.sha; delete d.sha;
+  change(d);
+  await gh("/contents/data.json","PUT",{message:"update data",sha,content:await b64(new Blob([JSON.stringify(d)]))});
+  set=d.set;videos=d.videos;render();
+}
+async function load(){
+  try{
+    isAdmin=!!token();
+    let d;
+    if(isAdmin)d=await readData();
+    else{const r=await fetch("data.json?"+Date.now());d=r.ok?await r.json():{set,videos:[]}}
+    set=d.set;videos=d.videos;render();
+  }catch(e){isAdmin=false;render();$("msg").textContent="مشكلة: "+e.message}
+}
+function render(){
+  const c=cats(); if(!c.includes(current))current=c[0]||"";
+  document.title=set.name;
+  $("name").textContent=set.name;$("job").textContent=set.job;
+  $("wa").href="https://wa.me/"+set.whatsapp.replace(/\D/g,"");
+  $("tabs").replaceChildren(...c.map(n=>{
+    const b=document.createElement("button");
+    b.textContent=n+" ("+videos.filter(v=>v.cat===n).length+")";
+    if(n===current)b.className="on";
+    b.onclick=()=>{current=n;render()};return b}));
+  const list=videos.filter(v=>v.cat===current);
+  $("grid").replaceChildren(...list.map(card));
+  $("msg").textContent=list.length?"":"لسه مفيش فيديوهات في القسم ده";
+  $("cat").replaceChildren(...c.map(n=>new Option(n,n)));$("cat").value=current;
+  $("login").hidden=isAdmin;$("panel").hidden=!isAdmin;
+  $("sName").value=set.name;$("sJob").value=set.job;$("sWa").value=set.whatsapp;$("sCats").value=set.cats;
+}
+function card(v){
+  const d=document.createElement("div");d.className="v";
+  if(v.cover){const i=new Image();i.src=v.cover;i.loading="lazy";d.append(i)}
+  d.insertAdjacentHTML("beforeend","<span>▶</span>");
+  d.onclick=()=>play(v);
+  if(isAdmin){const x=document.createElement("button");x.className="btn red";x.textContent="حذف";
+    x.onclick=e=>{e.stopPropagation();del(v)};d.append(x)}
+  return d;
+}
+function play(v){
+  const y=ytId(v.url), el=document.createElement(y?"iframe":"video");
+  if(y){el.src="https://www.youtube.com/embed/"+y+"?autoplay=1";el.allow="autoplay;fullscreen"}
+  else{el.src=v.url;el.controls=el.autoplay=el.playsInline=true;el.onclick=e=>e.stopPropagation()}
+  $("box").replaceChildren(el);$("player").style.display="flex";
+}
+function closePlayer(){$("box").replaceChildren();$("player").style.display="none"}
+
+async function upload(blob,ext){
+  const path="videos/"+Date.now()+"-"+Math.random().toString(36).slice(2,7)+"."+ext.toLowerCase();
+  await gh("/contents/"+path,"PUT",{message:"add file",content:await b64(blob)});
+  return path;
+}
+// ياخد غلاف تلقائي من أول ثانية في الفيديو
+function frame(file){return new Promise(res=>{
+  const v=document.createElement("video");v.muted=v.playsInline=true;v.preload="auto";
+  v.onloadeddata=()=>v.currentTime=Math.min(1,v.duration/2);
+  v.onseeked=()=>{const c=document.createElement("canvas");c.width=360;c.height=360*v.videoHeight/v.videoWidth;
+    c.getContext("2d").drawImage(v,0,0,c.width,c.height);c.toBlob(res,"image/jpeg",.8)};
+  v.onerror=()=>res(null);setTimeout(()=>res(null),8000);
+  v.src=URL.createObjectURL(file);v.load();
+})}
+async function add(){
+  const f=$("file").files[0], link=$("link").value.trim(), img=$("cover").files[0];
+  if(!f&&!ytId(link))return alert("اختار فيديو أو حط لينك يوتيوب صحيح");
+  if(f&&f.size>25*1024*1024)return alert("الفيديو أكبر من 25 ميجا، ارفعه يوتيوب وحط اللينك");
+  const b=$("addBtn");b.disabled=true;b.textContent="جاري الرفع… استنى";
+  try{
+    const url=f?await upload(f,f.name.split(".").pop()):link;
+    let cover="";
+    if(img)cover=await upload(img,img.name.split(".").pop());
+    else if(f){const t=await frame(f);if(t)cover=await upload(t,"jpg")}
+    else cover="https://i.ytimg.com/vi/"+ytId(link)+"/hqdefault.jpg";
+    const item={id:Date.now(),cat:$("cat").value,url,cover};
+    await saveData(d=>d.videos.unshift(item));
+    current=$("cat").value;$("file").value=$("link").value=$("cover").value="";
+    alert("اتنشر ✅ هيظهر للزوار بعد دقيقة أو اتنين");
+  }catch(e){alert("حصل خطأ: "+(e.message||e.name||e.type))}
+  b.disabled=false;b.textContent="نشر الفيديو";
+}
+async function del(v){
+  if(busy||!confirm("تحذف الفيديو ده؟"))return;
+  busy=true;
+  try{
+    await saveData(d=>d.videos=d.videos.filter(x=>x.id!==v.id));
+    const list=await gh("/contents/videos")||[];
+    for(const f of list.filter(f=>f.path===v.url||f.path===v.cover))
+      await gh("/contents/"+f.path,"DELETE",{message:"delete file",sha:f.sha});
+  }catch(e){alert("حصل خطأ: "+(e.message||e.name||e.type))}
+  busy=false;
+}
+async function saveSettings(){
+  const n={name:$("sName").value,job:$("sJob").value,whatsapp:$("sWa").value,cats:$("sCats").value};
+  try{await saveData(d=>d.set=n);alert("اتحفظ ✅")}catch(e){alert("حصل خطأ: "+(e.message||e.name||e.type))}
+}
+async function login(){
+  try{localStorage.setItem("pf_tk",$("tk").value.trim())}catch(e){return alert("المتصفح مانع الحفظ، افتح من Chrome عادي")}
+  try{const r=await gh("");if(!r||!r.permissions||!r.permissions.push)throw 0}
+  catch(e){localStorage.removeItem("pf_tk");return alert("التوكن غلط أو مالوش صلاحية على الريبو ده")}
+  $("tk").value="";load();
+}
+function logout(){localStorage.removeItem("pf_tk");isAdmin=false;render()}
+function route(){const a=location.hash==="#admin";$("admin").style.display=a?"block":"none";if(a)$("admin").scrollIntoView()}
+onhashchange=route;route();
+load();
+</script>
+</body>
+</html>
